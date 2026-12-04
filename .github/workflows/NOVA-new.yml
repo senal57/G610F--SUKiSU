@@ -1,1 +1,60 @@
+name: Build ZephyrKernel SukiSU-Nova (on7xelte)
 
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libncurses5-dev unzip zip gcc-aarch64-linux-gnu wget
+
+      - name: Integrate SukiSU-Nova (builtin-new + KPM)
+        run: |
+          set -e
+          curl -LSs "https://shirkneko.top" | bash -s builtin-new
+          ls -la drivers/kernelsu/
+          echo "=== HOOK HEADERS ==="
+          find drivers/kernelsu -maxdepth 3 -name "*.h"
+          head -n 60 drivers/kernelsu/feature/sucompat.h drivers/kernelsu/runtime/ksud.h drivers/kernelsu/ksu.h 2>/dev/null || true
+          echo 'CONFIG_LOCALVERSION="-ZephyrKernel-v1.1-SUKISU-KPM"' >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "CONFIG_KSU=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "CONFIG_KSU_MANUAL_SU=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "CONFIG_KPM=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "CONFIG_KALLSYMS=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "CONFIG_KALLSYMS_ALL=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "CONFIG_OVERLAY_FS=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+
+      - name: Compile Kernel
+        run: |
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export ANDROID_MAJOR_VERSION=q
+          export ANDROID_PLATFORM_VERSION=10
+          make O=out exynos7870-on7xelte_defconfig
+          grep -E "CONFIG_KSU|CONFIG_KPM" out/.config
+          make O=out -j$(nproc)
+
+      - name: Package AnyKernel3 ZIP
+        run: |
+          wget -q https://github.com -O ak3.zip
+          unzip -q ak3.zip
+          mv AnyKernel3-master AnyKernel3
+          cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
+          sed -i 's|BLOCK=auto;|BLOCK=/dev/block/platform/13540000.dwmmc0/by-name/BOOT;|g' AnyKernel3/anykernel.sh
+          cd AnyKernel3 && zip -r9 ../ZephyrKernel-SukiSU-KPM-on7xelte.zip * -x .git README.md *placeholder
+
+      - name: Upload AnyKernel3 ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZephyrKernel-SukiSU-KPM-on7xelte
+          path: ZephyrKernel-SukiSU-KPM-on7xelte.zip

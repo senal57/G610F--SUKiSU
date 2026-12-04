@@ -15,7 +15,7 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libncurses5-dev unzip zip gcc-aarch64-linux-gnu
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libncurses5-dev unzip zip gcc-aarch64-linux-gnu wget
 
       - name: Integrate SukiSU-Nova (builtin)
         run: |
@@ -36,7 +36,9 @@ jobs:
 
       - name: Package AnyKernel3 ZIP
         run: |
-          git clone --depth=1 https://github.com
+          wget -q https://github.com/osm0sis/AnyKernel3/archive/master.zip -O ak3.zip
+          unzip -q ak3.zip
+          mv AnyKernel3-master AnyKernel3
           cp out/arch/arm64/boot/Image* AnyKernel3/
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
           sed -i 's|BLOCK=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|BLOCK=/dev/block/platform/13540000.dwmmc0/by-name/BOOT;|g' AnyKernel3/anykernel.sh

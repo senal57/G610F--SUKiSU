@@ -19,11 +19,14 @@ jobs:
 
       - name: Integrate SukiSU-Nova (builtin)
         run: |
-          curl -LSs "https://githubusercontent.com" | bash -s builtin
+          curl -LSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin
           echo 'CONFIG_LOCALVERSION="-ZephyrKernel-v1.1-SUKISU"' >> arch/arm64/configs/exynos7870-on7xelte_defconfig
           echo "CONFIG_KSU=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
           echo "CONFIG_KSU_MANUAL_SU=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
           echo "CONFIG_OVERLAY_FS=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "CONFIG_KPM=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "CONFIG_KALLSYMS=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "CONFIG_KALLSYMS_ALL=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
 
       - name: Compile Kernel
         run: |

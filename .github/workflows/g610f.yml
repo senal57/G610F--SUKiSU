@@ -10,18 +10,16 @@ jobs:
       - name: Checkout Kernel Source
         uses: actions/checkout@v4
         with:
-          depth: 1
+          fetch-depth: 1
 
-      - name: Install Dependencies & Linaro GCC 7.5
+      - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libncurses5-dev unzip zip python2
-          wget -q https://linaro.org
-          tar -xf gcc-linaro-7.5.0-2019.12-x86_64_aarch64-linux-gnu.tar.xz -C /tmp/
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libncurses5-dev unzip zip gcc-aarch64-linux-gnu
 
       - name: Integrate SukiSU-Nova (builtin)
         run: |
-          curl -LSs "https://shirkneko.top" | bash -s builtin
+          curl -LSs "https://githubusercontent.com" | bash -s builtin
           echo 'CONFIG_LOCALVERSION="-ZephyrKernel-v1.1-SUKISU"' >> arch/arm64/configs/exynos7870-on7xelte_defconfig
           echo "CONFIG_KSU=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
           echo "CONFIG_KSU_MANUAL_SU=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
@@ -30,7 +28,7 @@ jobs:
       - name: Compile Kernel
         run: |
           export ARCH=arm64
-          export CROSS_COMPILE=/tmp/gcc-linaro-7.5.0-2019.12-x86_64_aarch64-linux-gnu/bin/aarch64-linux-gnu-
+          export CROSS_COMPILE=aarch64-linux-gnu-
           export ANDROID_MAJOR_VERSION=q
           export ANDROID_PLATFORM_VERSION=10
           make O=out exynos7870-on7xelte_defconfig
@@ -49,3 +47,4 @@ jobs:
         with:
           name: ZephyrKernel-SukiSU-on7xelte
           path: ZephyrKernel-SukiSU-on7xelte.zip
+

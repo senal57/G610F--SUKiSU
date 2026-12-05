@@ -36,12 +36,10 @@ jobs:
 
       - name: Package AnyKernel3 ZIP
         run: |
-          wget -q https://github.com -O ak3.zip
-          unzip -q ak3.zip
-          mv AnyKernel3-master AnyKernel3
+          git clone --depth=1 https://github.com AnyKernel3
           cp out/arch/arm64/boot/Image* AnyKernel3/
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
-          sed -i 's|BLOCK=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|BLOCK=/dev/block/platform/13540000.dwmmc0/by-name/BOOT;|g' AnyKernel3/anykernel.sh
+          sed -i 's|BLOCK=.*|BLOCK=/dev/block/platform/13540000.dwmmc0/by-name/BOOT;|g' AnyKernel3/anykernel.sh
           cd AnyKernel3 && zip -r9 ../ZephyrKernel-SukiSU-on7xelte.zip * -x .git README.md *placeholder
 
       - name: Upload AnyKernel3 ZIP

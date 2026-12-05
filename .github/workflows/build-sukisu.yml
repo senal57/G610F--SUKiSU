@@ -1,0 +1,51 @@
+name: Build ZephyrKernel SukiSU-Nova (on7xelte)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libncurses5-dev unzip zip gcc-aarch64-linux-gnu
+
+      - name: Integrate SukiSU-Nova (builtin)
+        run: |
+          curl -LSs "https://githubusercontent.com" | bash -s builtin
+          echo 'CONFIG_LOCALVERSION="-ZephyrKernel-v1.1-SUKISU"' >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "CONFIG_KSU=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "CONFIG_KSU_MANUAL_SU=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "CONFIG_OVERLAY_FS=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+
+      - name: Compile Kernel
+        run: |
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export ANDROID_MAJOR_VERSION=q
+          export ANDROID_PLATFORM_VERSION=10
+          make O=out exynos7870-on7xelte_defconfig
+          make O=out -j$(nproc)
+
+      - name: Package AnyKernel3 ZIP
+        run: |
+          wget -q https://github.com -O ak3.zip
+          unzip -q ak3.zip
+          mv AnyKernel3-master AnyKernel3
+          cp out/arch/arm64/boot/Image* AnyKernel3/
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
+          sed -i 's|BLOCK=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|BLOCK=/dev/block/platform/13540000.dwmmc0/by-name/BOOT;|g' AnyKernel3/anykernel.sh
+          cd AnyKernel3 && zip -r9 ../ZephyrKernel-SukiSU-on7xelte.zip * -x .git README.md *placeholder
+
+      - name: Upload AnyKernel3 ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZephyrKernel-SukiSU-on7xelte
+          path: ZephyrKernel-SukiSU-on7xelte.zip

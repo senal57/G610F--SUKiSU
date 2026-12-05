@@ -12,14 +12,21 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Checkout AnyKernel3
+        uses: actions/checkout@v4
+        with:
+          repository: osm0sis/AnyKernel3
+          ref: master
+          fetch-depth: 0
+          path: AnyKernel3
+
       - name: Install Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libncurses5-dev unzip zip gcc-aarch64-linux-gnu
 
-      - name: Integrate SukiSU-Nova & Spoof 5.10
+      - name: Configure Kernel & Spoof 5.10
         run: |
-          curl -LSs "https://shirkneko.top" | bash -s builtin
           echo 'CONFIG_LOCALVERSION="-7870-Vanilla-test1"' >> arch/arm64/configs/exynos7870-on7xelte_defconfig
           echo "CONFIG_KSU=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
           echo "CONFIG_KSU_MANUAL_SU=y" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
@@ -39,18 +46,17 @@ jobs:
           make O=out exynos7870-on7xelte_defconfig
           make O=out -j$(nproc)
 
-      - name: Package AnyKernel3 ZIP
+      - name: Package AnyKernel3 ZIP & Output Image
         run: |
-          curl -LSs https://github.com -o ak3.zip
-          unzip -q ak3.zip
-          mv AnyKernel3-master AnyKernel3
           cp out/arch/arm64/boot/Image* AnyKernel3/
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
           sed -i 's|BLOCK=.*|BLOCK=/dev/block/platform/13540000.dwmmc0/by-name/BOOT;|g' AnyKernel3/anykernel.sh
           cd AnyKernel3 && zip -r9 ../7870-Vanilla-test1-SukiSU-on7xelte.zip * -x .git README.md *placeholder
 
-      - name: Upload AnyKernel3 ZIP
+      - name: Upload Artifacts (ZIP + Raw Kernel Image)
         uses: actions/upload-artifact@v4
         with:
           name: 7870-Vanilla-test1-SukiSU-on7xelte
-          path: 7870-Vanilla-test1-SukiSU-on7xelte.zip
+          path: |
+            7870-Vanilla-test1-SukiSU-on7xelte.zip
+            out/arch/arm64/boot/Image*

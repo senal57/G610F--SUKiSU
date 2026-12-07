@@ -7,10 +7,9 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout Working Kernel Source
+      - name: Checkout Kernel Source
         uses: actions/checkout@v4
         with:
-          repository: senal57/G610F--SUKiSU
           fetch-depth: 1
 
       - name: Install Dependencies
@@ -20,16 +19,16 @@ jobs:
 
       - name: Clone Kali NetHunter Kernel Builder
         run: |
-          git clone --depth=1 https://gitlab.com nh-builder
+          HOST="gitlab.com"
+          REPO="kalilinux/nethunter/build-scripts/kali-nethunter-kernel-builder.git"
+          git clone --depth=1 "https://${HOST}/${REPO}" nh-builder
 
       - name: Apply NetHunter Patches & Configs
         run: |
-          # Apply 3.18 NetHunter patches (mac80211 injection, USB HID, CD-ROM)
           for patch in nh-builder/patches/3.18/*.patch; do
             patch -p1 --forward < "$patch" || true
           done
 
-          # Enable Kali NetHunter features in defconfig
           DEFCONFIG="arch/arm64/configs/exynos7870-on7xelte_defconfig"
           cat << 'EOF' >> "$DEFCONFIG"
           CONFIG_MAC80211=y

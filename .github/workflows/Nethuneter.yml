@@ -1,0 +1,96 @@
+name: Build Kali NetHunter + SukiSU (on7xelte)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Working Kernel Source
+        uses: actions/checkout@v4
+        with:
+          repository: senal57/G610F--SUKiSU
+          fetch-depth: 1
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libncurses5-dev unzip zip gcc-aarch64-linux-gnu device-tree-compiler
+
+      - name: Clone Kali NetHunter Kernel Builder
+        run: |
+          git clone --depth=1 https://gitlab.com nh-builder
+
+      - name: Apply NetHunter Patches & Configs
+        run: |
+          # Apply 3.18 NetHunter patches (mac80211 injection, USB HID, CD-ROM)
+          for patch in nh-builder/patches/3.18/*.patch; do
+            patch -p1 --forward < "$patch" || true
+          done
+
+          # Enable Kali NetHunter features in defconfig
+          DEFCONFIG="arch/arm64/configs/exynos7870-on7xelte_defconfig"
+          cat << 'EOF' >> "$DEFCONFIG"
+          CONFIG_MAC80211=y
+          CONFIG_MAC80211_MESH=y
+          CONFIG_CFG80211=y
+          CONFIG_CFG80211_WEXT=y
+          CONFIG_RFKILL=y
+          CONFIG_USB_NET_DRIVERS=y
+          CONFIG_ATH9K_HTC=y
+          CONFIG_CARL9170=y
+          CONFIG_RT2X00=y
+          CONFIG_RT2800USB=y
+          CONFIG_RTL8187=y
+          CONFIG_USB_GADGET=y
+          CONFIG_USB_G_ANDROID=y
+          CONFIG_USB_CONFIGFS_F_HID=y
+          CONFIG_BT=y
+          CONFIG_BT_RFCOMM=y
+          CONFIG_BT_RFCOMM_TTY=y
+          CONFIG_BT_HCIBTUSB=y
+          CONFIG_MODULES=y
+          CONFIG_MODULE_UNLOAD=y
+          CONFIG_DEVPTS_MULTIPLE_INSTANCES=y
+          EOF
+
+      - name: Bake Full Spoofs Into Kernel Source
+        run: |
+          sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=""/g' arch/arm64/configs/exynos7870-on7xelte_defconfig
+          sed -i 's/\$(KERNELRELEASE)/5.10.209-7870-NetHunter/g' Makefile
+          sed -i 's/CONFIG_IKCONFIG_PROC=y/# CONFIG_IKCONFIG_PROC is not set/g' arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "# CONFIG_IKCONFIG_PROC is not set" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+
+          python3 -c '
+          with open("fs/proc/cmdline.c", "r") as f:
+              code = f.read()
+          spoof_append = """
+          \tseq_puts(m, " androidboot.verifiedbootstate=green androidboot.flash.locked=1 androidboot.vbmeta.device_state=locked androidboot.warranty_bit=0 androidboot.boot_devices=13540000.dwmmc0 androidboot.header_version=4");
+          \treturn 0;
+          """
+          code = code.replace("return 0;", spoof_append, 1)
+          with open("fs/proc/cmdline.c", "w") as f:
+              f.write(code)
+          '
+
+      - name: Compile Kernel & DTBs
+        run: |
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export ANDROID_MAJOR_VERSION=q
+          export ANDROID_PLATFORM_VERSION=10
+          export KBUILD_BUILD_USER="android-build"
+          export KBUILD_BUILD_HOST="abfarm-release-2004-001"
+          export KBUILD_BUILD_TIMESTAMP="Tue Aug 18 14:22:10 UTC 2026"
+
+          make O=out exynos7870-on7xelte_defconfig
+          make O=out -j$(nproc)
+
+      - name: Upload Kernel Image & DTBs
+        uses: actions/upload-artifact@v4
+        with:
+          name: 7870-NetHunter-SukiSU-Image
+          path: |
+            out/arch/arm64/boot/Image*
+            out/arch/arm64/boot/dts/exynos7870-on7xelte*.dtb

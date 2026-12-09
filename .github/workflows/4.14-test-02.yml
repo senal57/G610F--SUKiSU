@@ -1,0 +1,137 @@
+name: Auto-Port Exynos 7870 to OpenELA 4.14 (on7xelte)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  port-and-build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    steps:
+      - name: 1. Checkout Working Exynos 7870 Source
+        uses: actions/checkout@v4
+        with:
+          path: src_7870
+          fetch-depth: 1
+
+      - name: 2. Clone OpenELA Linux 4.14.y Base
+        run: |
+          git clone --depth=1 -b linux-4.14.y https://github.com/openela/kernel-lts.git target_414
+
+      - name: 3. Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git \
+            libssl-dev libncurses5-dev python3 unzip zip gcc-aarch64-linux-gnu
+
+      - name: 4. Transplant All Samsung Exynos 7870 Drivers, ION, Camera, DTS & Defconfig
+        run: |
+          SRC="$PWD/src_7870"
+          DST="$PWD/target_414"
+
+          # 1. Defconfig & Exynos 7870 Device Trees
+          cp -f "$SRC/arch/arm64/configs/exynos7870-on7xelte_defconfig" "$DST/arch/arm64/configs/"
+          mkdir -p "$DST/arch/arm64/boot/dts/exynos"
+          cp -rf "$SRC/arch/arm64/boot/dts/exynos/"* "$DST/arch/arm64/boot/dts/exynos/" 2>/dev/null || true
+
+          # 2. Samsung ION & Exynos ION headers/drivers
+          mkdir -p "$DST/drivers/staging/android"
+          rm -rf "$DST/drivers/staging/android/ion"
+          cp -rf "$SRC/drivers/staging/android/ion" "$DST/drivers/staging/android/" 2>/dev/null || true
+          cp -f "$SRC/include/linux/ion.h" "$SRC/include/linux/exynos_ion.h" "$DST/include/linux/" 2>/dev/null || true
+
+          # 3. Samsung Camera (fimc-is2) & videobuf2-ion
+          mkdir -p "$DST/drivers/media/platform/exynos"
+          cp -rf "$SRC/drivers/media/platform/exynos/"* "$DST/drivers/media/platform/exynos/" 2>/dev/null || true
+          cp -f "$SRC/include/media/exynos_fimc_is"*.h "$DST/include/media/" 2>/dev/null || true
+          cp -f "$SRC/drivers/media/v4l2-core/videobuf2-ion.c" "$DST/drivers/media/v4l2-core/" 2>/dev/null || true
+          cp -f "$SRC/include/media/videobuf2-ion.h" "$DST/include/media/" 2>/dev/null || true
+
+          # 4. Display (decon_7870), r29p0 Mali GPU, Modem & Samsung SoC drivers
+          mkdir -p "$DST/drivers/video/fbdev/exynos"
+          cp -rf "$SRC/drivers/video/fbdev/exynos/"* "$DST/drivers/video/fbdev/exynos/" 2>/dev/null || true
+          mkdir -p "$DST/drivers/gpu/arm"
+          cp -rf "$SRC/drivers/gpu/arm/"* "$DST/drivers/gpu/arm/" 2>/dev/null || true
+          cp -rf "$SRC/drivers/misc/modem_v1" "$DST/drivers/misc/" 2>/dev/null || true
+          cp -rf "$SRC/drivers/soc/samsung" "$DST/drivers/soc/" 2>/dev/null || true
+          cp -rf "$SRC/include/soc/samsung" "$DST/include/soc/" 2>/dev/null || true
+          cp -rf "$SRC/include/dt-bindings/"* "$DST/include/dt-bindings/" 2>/dev/null || true
+
+      - name: 5. Automated 4.14 Kernel API Refactoring Script
+        run: |
+          python3 - << 'EOF'
+          import os, re
+
+          target_dirs = [
+              "target_414/drivers/staging/android/ion",
+              "target_414/drivers/media/platform/exynos",
+              "target_414/drivers/media/v4l2-core",
+              "target_414/drivers/video/fbdev/exynos",
+              "target_414/drivers/gpu/arm",
+              "target_414/drivers/misc/modem_v1",
+              "target_414/drivers/soc/samsung",
+          ]
+
+          replacements = [
+              (r'#include\s*<linux/fence\.h>', '#include <linux/dma-fence.h>'),
+              (r'\bstruct\s+fence\b', 'struct dma_fence'),
+              (r'\bfence_put\(', 'dma_fence_put('),
+              (r'\bfence_get\(', 'dma_fence_get('),
+              (r'\bfence_signal\(', 'dma_fence_signal('),
+              (r'\bfence_wait_timeout\(', 'dma_fence_wait_timeout('),
+              (r'\bfence_is_signaled\(', 'dma_fence_is_signaled('),
+              (r'\bfence_context_alloc\(', 'dma_fence_context_alloc('),
+              (r'\bfence_init\(', 'dma_fence_init('),
+              (r'\.kmap_atomic\b', '.map_atomic'),
+              (r'\.kunmap_atomic\b', '.unmap_atomic'),
+              (r'\.kmap\b', '.map'),
+              (r'\.kunmap\b', '.unmap'),
+              (r'vmf->virtual_address', 'vmf->address'),
+          ]
+
+          count = 0
+          for base in target_dirs:
+              if not os.path.exists(base):
+                  continue
+              for root, _, files in os.walk(base):
+                  for fn in files:
+                      if fn.endswith(('.c', '.h')):
+                          path = os.path.join(root, fn)
+                          with open(path, 'r', errors='ignore') as f:
+                              content = f.read()
+                          new_content = content
+                          for pat, rep in replacements:
+                              new_content = re.sub(pat, rep, new_content)
+                          if new_content != content:
+                              with open(path, 'w') as f:
+                                  f.write(new_content)
+                              count += 1
+          print(f"Auto-refactored {count} driver files for 4.14 APIs.")
+          EOF
+
+      - name: 6. Build OpenELA 4.14 Kernel & Collect All Compiler Errors (-k)
+        id: build
+        continue-on-error: true
+        run: |
+          cd target_414
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          make O=out exynos7870-on7xelte_defconfig
+          make O=out olddefconfig
+          make O=out -k -j$(nproc) 2>&1 | tee ../full_build.log
+
+      - name: 7. Parse & Summarize Errors
+        run: |
+          grep -E "error:|undefined reference|No rule to make target" full_build.log | sort -u > errors_summary.txt || true
+          echo "=== TOP UNIQUE COMPILER ERRORS ==="
+          head -n 80 errors_summary.txt
+
+      - name: 8. Upload Kernel Image & Error Logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: exynos7870-openela-414-output
+          path: |
+            target_414/out/arch/arm64/boot/Image*
+            full_build.log
+            errors_summary.txt

@@ -2,11 +2,6 @@ name: Auto-Port Exynos 7870 Drivers to 4.14 (on7xelte)
 
 on:
   workflow_dispatch:
-    inputs:
-      target_repo:
-        description: 'Target Samsung Exynos 4.14 base kernel repo'
-        required: true
-        default: 'https://github.com'
 
 jobs:
   port-and-build:
@@ -20,15 +15,15 @@ jobs:
           path: src_7870
           fetch-depth: 1
 
-      - name: 2. Clone Target Samsung 4.14 Base Kernel
+      - name: 2. Clone UtsavBalar1231 Samsung 4.14 Base Kernel
         run: |
-          git clone --depth=1 "${{ github.event.inputs.target_repo }}" target_414
+          git clone --depth=1 -b android11-stable https://github.com/UtsavBalar1231/kernel_samsung_universal9611.git target_414
 
       - name: 3. Install Build Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex git \
-            libssl-dev libncurses5-dev python3 unzip zip gcc-aarch64-linux-gnu
+            libssl-dev libncurses5-dev python3 unzip zip gcc-aarch64-linux-gnu clang lld llvm
 
       - name: 4. Overlay Exynos 7870 & on7xelte Files (Keep Native 4.14 ION/Modem/Camera Core)
         run: |
@@ -115,8 +110,8 @@ jobs:
           cd target_414
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
-          export ANDROID_MAJOR_VERSION=q
-          export ANDROID_PLATFORM_VERSION=10
+          export ANDROID_MAJOR_VERSION=r
+          export ANDROID_PLATFORM_VERSION=11
           make O=out exynos7870-on7xelte_defconfig
           make O=out -k -j$(nproc) 2>&1 | tee ../full_build.log
 

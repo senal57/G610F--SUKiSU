@@ -1,0 +1,136 @@
+name: Auto-Port Exynos 7870 Drivers to 4.14 (on7xelte)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: 'Target Samsung Exynos 4.14 base kernel repo'
+        required: true
+        default: 'https://github.com'
+
+jobs:
+  port-and-build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    steps:
+      - name: 1. Checkout Working Exynos 7870 Source
+        uses: actions/checkout@v4
+        with:
+          path: src_7870
+          fetch-depth: 1
+
+      - name: 2. Clone Target Samsung 4.14 Base Kernel
+        run: |
+          git clone --depth=1 "${{ github.event.inputs.target_repo }}" target_414
+
+      - name: 3. Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git \
+            libssl-dev libncurses5-dev python3 unzip zip gcc-aarch64-linux-gnu
+
+      - name: 4. Overlay Exynos 7870 & on7xelte Files (Keep Native 4.14 ION/Modem/Camera Core)
+        run: |
+          SRC="$PWD/src_7870"
+          DST="$PWD/target_414"
+
+          # 1. Copy on7xelte defconfig & Exynos 7870 Device Trees
+          cp -f "$SRC/arch/arm64/configs/exynos7870-on7xelte_defconfig" "$DST/arch/arm64/configs/"
+          cp -f "$SRC/arch/arm64/boot/dts/exynos/exynos7870"* "$DST/arch/arm64/boot/dts/exynos/" 2>/dev/null || true
+
+          # Wire Exynos 7870 DTB rules into 4.14 arch/arm64/boot/dts/exynos/Makefile if missing
+          if ! grep -q "exynos7870" "$DST/arch/arm64/boot/dts/exynos/Makefile"; then
+            grep "exynos7870" "$SRC/arch/arm64/boot/dts/exynos/Makefile" >> "$DST/arch/arm64/boot/dts/exynos/Makefile" || true
+          fi
+
+          # 2. Overlay working r29p0 Mali GPU driver
+          rm -rf "$DST/drivers/gpu/arm/t83x"
+          mkdir -p "$DST/drivers/gpu/arm"
+          cp -rf "$SRC/drivers/gpu/arm/"* "$DST/drivers/gpu/arm/" 2>/dev/null || true
+
+          # 3. Copy Exynos 7870 Display (decon_7870) without breaking 4.14 decon core
+          mkdir -p "$DST/drivers/video/fbdev/exynos"
+          cp -rf "$SRC/drivers/video/fbdev/exynos/decon_7870" "$DST/drivers/video/fbdev/exynos/" 2>/dev/null || true
+
+          # 4. Copy Exynos 7870 SoC / CAL / Clock tables if present
+          cp -rf "$SRC/drivers/soc/samsung/cal-if/exynos7870"* "$DST/drivers/soc/samsung/cal-if/" 2>/dev/null || true
+          cp -f "$SRC/include/dt-bindings/clock/exynos7870.h" "$DST/include/dt-bindings/clock/" 2>/dev/null || true
+
+      - name: 5. Automated 4.14 Kernel API Refactoring Script
+        run: |
+          python3 - << 'EOF'
+          import os, re
+
+          target_dirs = [
+              "target_414/drivers/video/fbdev/exynos/decon_7870",
+              "target_414/drivers/gpu/arm",
+              "target_414/drivers/soc/samsung/cal-if",
+          ]
+
+          replacements = [
+              # 1. sync_fence / fence -> dma_fence (4.9+)
+              (r'#include\s*<linux/fence\.h>', '#include <linux/dma-fence.h>'),
+              (r'\bstruct\s+fence\b', 'struct dma_fence'),
+              (r'\bfence_put\(', 'dma_fence_put('),
+              (r'\bfence_get\(', 'dma_fence_get('),
+              (r'\bfence_signal\(', 'dma_fence_signal('),
+              (r'\bfence_wait_timeout\(', 'dma_fence_wait_timeout('),
+              (r'\bfence_is_signaled\(', 'dma_fence_is_signaled('),
+              (r'\bfence_context_alloc\(', 'dma_fence_context_alloc('),
+              (r'\bfence_init\(', 'dma_fence_init('),
+              # 2. dma_buf_ops renames (4.12 / 4.14)
+              (r'\.kmap_atomic\b', '.map_atomic'),
+              (r'\.kunmap_atomic\b', '.unmap_atomic'),
+              (r'\.kmap\b', '.map'),
+              (r'\.kunmap\b', '.unmap'),
+              # 3. vm_fault->virtual_address -> address (4.11+)
+              (r'vmf->virtual_address', 'vmf->address'),
+          ]
+
+          count = 0
+          for base in target_dirs:
+              if not os.path.exists(base):
+                  continue
+              for root, _, files in os.walk(base):
+                  for fn in files:
+                      if fn.endswith(('.c', '.h')):
+                          path = os.path.join(root, fn)
+                          with open(path, 'r', errors='ignore') as f:
+                              content = f.read()
+                          new_content = content
+                          for pat, rep in replacements:
+                              new_content = re.sub(pat, rep, new_content)
+                          if new_content != content:
+                              with open(path, 'w') as f:
+                                  f.write(new_content)
+                              count += 1
+          print(f"Auto-refactored {count} driver files for 4.14 APIs.")
+          EOF
+
+      - name: 6. Build Kernel & Collect All Compiler Errors (-k)
+        id: build
+        continue-on-error: true
+        run: |
+          cd target_414
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export ANDROID_MAJOR_VERSION=q
+          export ANDROID_PLATFORM_VERSION=10
+          make O=out exynos7870-on7xelte_defconfig
+          make O=out -k -j$(nproc) 2>&1 | tee ../full_build.log
+
+      - name: 7. Parse & Summarize Errors
+        run: |
+          grep -E "error:|undefined reference|No rule to make target" full_build.log | sort -u > errors_summary.txt || true
+          echo "=== TOP UNIQUE COMPILER ERRORS ==="
+          head -n 80 errors_summary.txt
+
+      - name: 8. Upload Kernel Image & Error Logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: exynos7870-414-port-output
+          path: |
+            target_414/out/arch/arm64/boot/Image*
+            full_build.log
+            errors_summary.txt

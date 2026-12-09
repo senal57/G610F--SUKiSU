@@ -17,7 +17,7 @@ jobs:
 
       - name: 2. Clone UtsavBalar1231 Samsung 4.14 Base Kernel
         run: |
-          git clone --depth=1 -b android11-stable https://github.com/UtsavBalar1231/kernel_samsung_universal9611.git target_414
+          git clone --depth=1 -b android11-stable https://github.com target_414
 
       - name: 3. Install Build Dependencies
         run: |
@@ -112,7 +112,13 @@ jobs:
           export CROSS_COMPILE=aarch64-linux-gnu-
           export ANDROID_MAJOR_VERSION=r
           export ANDROID_PLATFORM_VERSION=11
+
+          # Add required 4.14 Exynos CPU cluster bitmasks for Exynos 7870 (octa-core: 0-3 + 4-7)
+          echo 'CONFIG_LITTLE_CPU_MASK="0f"' >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo 'CONFIG_BIG_CPU_MASK="f0"' >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+
           make O=out exynos7870-on7xelte_defconfig
+          make O=out olddefconfig
           make O=out -k -j$(nproc) 2>&1 | tee ../full_build.log
 
       - name: 7. Parse & Summarize Errors

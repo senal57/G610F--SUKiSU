@@ -1,0 +1,79 @@
+name: BakaSU-SNR-Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Current Kernel Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libncurses5-dev unzip zip wget gcc-aarch64-linux-gnu
+
+      - name: Integrate BakaSU & Apply Manual Hook Commits
+        run: |
+          rm -rf KernelSU drivers/kernelsu
+
+          # 1. Clone BakaSU at exact commit 8b98ae9 (from your screenshot)
+          git clone https://github.com KernelSU
+          git -C KernelSU checkout 8b98ae9
+
+          # 2. Apply commit 2be6efa (wires drivers/Kconfig, drivers/Makefile, drivers/kernelsu -> ../KernelSU/kernel)
+          curl -LSs "https://github.com" -o 01-bakasu-integration.patch
+          git apply --exclude=KernelSU 01-bakasu-integration.patch
+
+          # 3. Apply commit 150109a (adds Linux 3.18 manual hooks to fs/exec.c, fs/open.c, fs/stat.c, kernel/reboot.c)
+          curl -LSs "https://github.com" -o 02-bakasu-hooks.patch
+          git apply 02-bakasu-hooks.patch
+
+          rm -f 01-bakasu-integration.patch 02-bakasu-hooks.patch
+
+      - name: Configure Defconfig (BakaSU-SNR-Build)
+        run: |
+          DEFCONFIG="arch/arm64/configs/exynos7870-on7xelte_defconfig"
+          sed -i '/CONFIG_LOCALVERSION=/d' "$DEFCONFIG"
+          cat << 'EOF' >> "$DEFCONFIG"
+          CONFIG_LOCALVERSION="-BakaSU-SNR-Build"
+          CONFIG_LOCALVERSION_AUTO=n
+          CONFIG_KSU=y
+          CONFIG_KSU_MANUAL_HOOK=y
+          CONFIG_KALLSYMS=y
+          CONFIG_KALLSYMS_ALL=y
+          CONFIG_OVERLAY_FS=y
+          EOF
+
+      - name: Compile Kernel
+        run: |
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export ANDROID_MAJOR_VERSION=q
+          export ANDROID_PLATFORM_VERSION=10
+          make O=out exynos7870-on7xelte_defconfig
+          make O=out -j$(nproc)
+
+      - name: Package AnyKernel3 ZIP
+        run: |
+          wget -q "https://github.com" -O ak3.zip
+          unzip -q ak3.zip
+          mv AnyKernel3-master AnyKernel3
+          cp out/arch/arm64/boot/Image* AnyKernel3/
+          sed -i 's/kernel.string=.*/kernel.string=BakaSU-SNR-Build for SM-G610F (on7xelte)/g' AnyKernel3/anykernel.sh
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
+          sed -i 's|BLOCK=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|BLOCK=/dev/block/platform/13540000.dwmmc0/by-name/BOOT;|g' AnyKernel3/anykernel.sh
+          sed -i 's/IS_SLOT_DEVICE=auto;/IS_SLOT_DEVICE=0;/g' AnyKernel3/anykernel.sh
+          cd AnyKernel3 && zip -r9 ../BakaSU-SNR-Build.zip * -x .git README.md *placeholder
+
+      - name: Upload BakaSU-SNR-Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: BakaSU-SNR-Build
+          path: |
+            BakaSU-SNR-Build.zip
+            out/arch/arm64/boot/Image*

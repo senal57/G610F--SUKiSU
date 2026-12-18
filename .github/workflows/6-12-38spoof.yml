@@ -1,0 +1,90 @@
+name: Build 6.12.38 GKI Spoofed Kernel (on7xelte)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libssl-dev libncurses5-dev unzip zip gcc-aarch64-linux-gnu python3
+
+      - name: Bake Full 6.12.38 GKI Spoofs Into Kernel Source
+        run: |
+          SPOOF_REL="6.12.38-android16-5-gb575a0b6e647-ab14355190-4k"
+
+          # 1. Clear LOCALVERSION so extra tags don't append
+          sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=""/g' arch/arm64/configs/exynos7870-on7xelte_defconfig
+
+          # 2. Directly spoof UTS_RELEASE in init/version.c (affects uname -r and /proc/version)
+          sed -i "s/UTS_RELEASE/\"$SPOOF_REL\"/g" init/version.c
+
+          # 3. Spoof compiler string in scripts/mkcompile_h so /proc/version looks like Android 16 GKI
+          sed -i 's/LINUX_COMPILER=.*/LINUX_COMPILER="Android (12833971, +pgo, +bolt, +lto, +mlgo, based on r536225) clang version 19.0.1"/g' scripts/mkcompile_h
+
+          # 4. Disable /proc/config.gz so 3.18 flags & KSU are hidden
+          sed -i 's/CONFIG_IKCONFIG_PROC=y/# CONFIG_IKCONFIG_PROC is not set/g' arch/arm64/configs/exynos7870-on7xelte_defconfig
+          echo "# CONFIG_IKCONFIG_PROC is not set" >> arch/arm64/configs/exynos7870-on7xelte_defconfig
+
+          # 5. Spoof /proc/cmdline inside Image
+          python3 -c '
+          with open("fs/proc/cmdline.c", "r") as f:
+              code = f.read()
+          spoof_append = """
+          \tseq_puts(m, " androidboot.verifiedbootstate=green androidboot.flash.locked=1 androidboot.vbmeta.device_state=locked androidboot.warranty_bit=0 androidboot.boot_devices=13540000.dwmmc0 androidboot.header_version=4");
+          \treturn 0;
+          """
+          code = code.replace("return 0;", spoof_append, 1)
+          with open("fs/proc/cmdline.c", "w") as f:
+              f.write(code)
+          '
+
+      - name: Compile Kernel
+        run: |
+          export ARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export ANDROID_MAJOR_VERSION=q
+          export ANDROID_PLATFORM_VERSION=10
+          export KBUILD_BUILD_USER="build-user"
+          export KBUILD_BUILD_HOST="build-host"
+          export KBUILD_BUILD_TIMESTAMP="Tue Aug 18 14:22:10 UTC 2026"
+          make O=out exynos7870-on7xelte_defconfig
+          make O=out -j$(nproc)
+
+      - name: Package Boot Image
+        run: |
+          mkdir -p release
+          # Use Image.gz-dtb if generated, otherwise fallback to Image
+          if [ -f out/arch/arm64/boot/Image.gz-dtb ]; then
+            KERNEL_BIN="out/arch/arm64/boot/Image.gz-dtb"
+          else
+            KERNEL_BIN="out/arch/arm64/boot/Image"
+          fi
+          cp "$KERNEL_BIN" release/kernel
+
+          # Download magiskboot or mkbootimg if you store a base stock/Lineage boot.img in your repo,
+          # otherwise package the raw kernel with the exact requested .img filename:
+          if [ -f base_boot.img ]; then
+            curl -L -s https://github.com -o magisk.zip
+            unzip -p magisk.zip lib/x86_64/libmagiskboot.so > magiskboot
+            chmod +x magiskboot
+            ./magiskboot unpack base_boot.img
+            cp "$KERNEL_BIN" kernel
+            ./magiskboot repack base_boot.img "release/6.12.38-android16-5-gb575a0b6e647-ab14355190.img"
+          else
+            cp "$KERNEL_BIN" "release/6.12.38-android16-5-gb575a0b6e647-ab14355190.img"
+          fi
+
+      - name: Upload Spoofed Boot Image
+        uses: actions/upload-artifact@v4
+        with:
+          name: 6.12.38-android16-5-gb575a0b6e647-ab14355190
+          path: release/6.12.38-android16-5-gb575a0b6e647-ab14355190.img

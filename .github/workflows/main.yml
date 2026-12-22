@@ -27,8 +27,7 @@ jobs:
         run: |
           # 1. Spoof 5.10.209-7870-Vanilla-test1 across entire kernel
           sed -i 's/CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=""/g' arch/arm64/configs/exynos7870-on7xelte_defconfig
-          sed -i 's/\$(KERNELRELEASE)/5.15.197-android13-8-00049-g7d37760ec777-ab15613975
-/g' Makefile
+          sed -i 's/\$(KERNELRELEASE)/5.15.197-android13-8-00049/g' Makefile
 
           # 2. Disable /proc/config.gz so 3.18 flags & KSU are hidden
           sed -i 's/CONFIG_IKCONFIG_PROC=y/# CONFIG_IKCONFIG_PROC is not set/g' arch/arm64/configs/exynos7870-on7xelte_defconfig
